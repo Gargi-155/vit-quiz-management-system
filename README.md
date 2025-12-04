@@ -72,4 +72,7 @@ HRM/
 │       ├── css/styles.css     # Global styles
 │       └── js/main.js         # Shared JS
 │
-└── README.md                  # Project documentation
+└── README.md                  # Project documentation 
+
+
+AUTHOR - GARGI
