@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# virtualenv
+venv/
+env/
+.venv/
+
+# Database & backups
+*.db
+*.db.bak
+backend/instance/quiz.db
+backend/instance/quiz.db.bak
+
+# Editor / OS files
+.vscode/
+*.swp
+Thumbs.db
+.DS_Store
