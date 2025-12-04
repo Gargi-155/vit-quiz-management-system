@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>VIT Bhopal — Quiz System</title>
+  <link rel="stylesheet" href="static/css/styles.css">
+  <style>
+    body{ display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; background:linear-gradient(180deg,#071021 0%, #040812 100%); color:#e6eef8; font-family:Inter,system-ui,Arial; }
+    .login-card { width:420px; background: rgba(255,255,255,0.04); border-radius:18px; padding:28px; border:1px solid rgba(255,255,255,0.06); backdrop-filter: blur(12px); box-shadow: 0 18px 50px rgba(0,0,0,0.6); }
+    h1{ margin:0 0 6px 0; font-size:22px }
+    .subtitle{ color:var(--muted); margin-bottom:16px; font-size:13px }
+    label{ color:var(--muted); font-size:13px; display:block; margin-bottom:6px }
+    input, select{ margin-bottom:12px }
+    .sample{ margin-top:12px; color:var(--muted); font-size:13px }
+    button{ width:100%; }
+  </style>
+</head>
+<body>
+  <div class="login-card card">
+    <h1>VIT Bhopal — Quiz System</h1>
+    <div class="subtitle">Login or register (teachers & students).</div>
+
+    <label for="email">Email</label>
+    <input id="email" type="text" placeholder="teacher@vit.com" />
+
+    <label for="password">Password</label>
+    <input id="password" type="password" placeholder="••••••••" />
+
+    <label for="role">Role</label>
+    <select id="role">
+      <option value="teacher">Teacher</option>
+      <option value="student" selected>Student</option>
+    </select>
+
+    <button id="loginBtn" class="btn">Login / Register</button>
+
+    <div class="sample">
+      <strong>Sample teacher:</strong> teacher@vit.com / teachpass<br>
+      <strong>Sample student:</strong> student@vit.com / studpass
+    </div>
+  </div>
+
+<script>
+document.getElementById("loginBtn").addEventListener("click", async () => {
+  const email = document.getElementById("email").value.trim();
+  const password = document.getElementById("password").value;
+  const role = document.getElementById("role").value;
+
+  if (!email || !password) {
+    alert('Enter email and password');
+    return;
+  }
+
+  try {
+    // Try login first
+    let res = await fetch('/api/login', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      credentials: 'include',
+      body: JSON.stringify({ email, password })
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      localStorage.setItem('user_name', data.name || '');
+      localStorage.setItem('user_role', data.role || '');
+      localStorage.setItem('user_id', data.user_id || '');
+      if (data.role === 'teacher') window.location = '/teacher_dashboard.html';
+      else window.location = '/student.html';
+      return;
+    }
+
+    // If login failed, register (flow B)
+    res = await fetch('/api/register', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      credentials: 'include',
+      body: JSON.stringify({ email, password, role, name: email.split('@')[0] })
+    });
+
+    if (res.ok) {
+      alert('Registered. Now logging in...');
+      // try login again
+      const r2 = await fetch('/api/login', {
+        method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include',
+        body: JSON.stringify({ email, password })
+      });
+      if (r2.ok) {
+        const data = await r2.json();
+        localStorage.setItem('user_name', data.name || '');
+        localStorage.setItem('user_role', data.role || '');
+        localStorage.setItem('user_id', data.user_id || '');
+        if (data.role === 'teacher') window.location = '/teacher_dashboard.html';
+        else window.location = '/student.html';
+        return;
+      } else {
+        const txt = await r2.text().catch(()=> 'Login after register failed');
+        alert(txt);
+      }
+    } else {
+      const j = await res.json().catch(()=>({error:'Register failed'}));
+      alert(j.error || 'Register failed');
+    }
+  } catch (e) {
+    alert('Network error: ' + e.message);
+  }
+});
+</script>
+</body>
+</html>

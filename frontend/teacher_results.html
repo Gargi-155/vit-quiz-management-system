@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Quiz Results — VIT Quiz</title>
+  <link rel="stylesheet" href="static/css/styles.css">
+  <style>
+    .container{ max-width:980px; margin:0 auto; padding:28px; }
+    .tools{ display:flex; gap:8px; margin-bottom:12px; align-items:center; flex-wrap:wrap; }
+    table{ width:100%; border-collapse:collapse; margin-top:12px; font-size:13px; }
+    th,td{ text-align:left; padding:8px; border-bottom:1px solid rgba(255,255,255,0.03); }
+    th{ color: #f6f7fb; font-weight:700; background: rgba(255,255,255,0.02); }
+    .controls-right{ margin-left:auto; display:flex; gap:8px; }
+    .note{ color:var(--muted); font-size:13px; margin-top:8px; }
+    .search{ width:260px; }
+    .small{ font-size:12px; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="page container card">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">
+      <div class="brand">VQ</div>
+      <div>
+        <h2 style="margin:0" id="title">Quiz Results</h2>
+        <div class="muted small" id="subinfo">Load a quiz to view submissions</div>
+      </div>
+    </div>
+
+    <div class="tools">
+      <input id="quizIdInput" placeholder="Quiz ID (or leave blank to choose)" class="search" />
+      <button class="btn" id="loadBtn">Load</button>
+
+      <div class="controls-right" style="margin-left:auto">
+        <button class="btn ghost" id="copyCsvBtn">Copy CSV</button>
+        <button class="btn ghost" id="downloadCsvBtn">Download CSV</button>
+        <button class="btn ghost" id="emailCsvBtn">Email CSV</button>
+      </div>
+    </div>
+
+    <div id="summary" class="muted small">No data loaded.</div>
+
+    <div id="tableWrap" style="overflow:auto;margin-top:12px"></div>
+
+    <div class="note">Tip: CSV can be downloaded and attached to emails. The Email button will open your mail client with CSV in the message body (large datasets may be truncated).</div>
+  </div>
+
+<script>
+  const qidInput = document.getElementById('quizIdInput');
+  const loadBtn = document.getElementById('loadBtn');
+  const tableWrap = document.getElementById('tableWrap');
+  const summary = document.getElementById('summary');
+  const titleEl = document.getElementById('title');
+  const subinfo = document.getElementById('subinfo');
+
+  let currentQuiz = null;
+  let currentSubs = [];
+
+  loadBtn.addEventListener('click', async () => {
+    const qid = qidInput.value.trim();
+    if (!qid) { return alert("Enter a Quiz ID to load."); }
+    await loadQuizAndSubs(qid);
+  });
+
+  async function loadQuizAndSubs(qid){
+    try {
+      tableWrap.innerHTML = '<div class="empty">Loading…</div>';
+      const resQuiz = await fetch(`/api/quizzes/${qid}`, { credentials:'include' });
+      if (!resQuiz.ok) throw new Error('Quiz not found or not accessible');
+      const quiz = await resQuiz.json();
+
+      const resSubs = await fetch(`/api/quizzes/${qid}/submissions`, { credentials:'include' });
+      if (!resSubs.ok) throw new Error('Cannot load submissions; ensure you are teacher/owner and logged in.');
+      const subs = await resSubs.json();
+
+      currentQuiz = quiz; currentSubs = subs;
+      renderTable(quiz, subs);
+    } catch (e){
+      tableWrap.innerHTML = '<div class="empty">Failed to load quiz or submissions — check Quiz ID and login.</div>';
+      summary.textContent = 'Error: ' + (e.message || e);
+      titleEl.textContent = 'Quiz Results';
+      subinfo.textContent = '—';
+    }
+  }
+
+  function renderTable(quiz, subs){
+  titleEl.textContent = `Results — ${quiz.title || 'Quiz'}`;
+  subinfo.textContent = `Quiz ID: ${quiz.id} • ${subs.length} submission(s) • Active: ${quiz.is_active ? 'Yes' : 'No'}`;
+
+  // get question ids & texts
+  const qmap = {};
+  if (Array.isArray(quiz.questions)) quiz.questions.forEach(q => { qmap[String(q.id)] = q.text; });
+
+  // parse submissions answers (answers stored as JSON strings)
+  const parsedSubs = subs.map(s => {
+    let answers = {};
+    try { answers = typeof s.answers === 'string' ? JSON.parse(s.answers) : s.answers || {}; } catch(e){ answers = {}; }
+    // flags may already be parsed on server (object) or string — handle both
+    let flags = {};
+    try { flags = typeof s.flags === 'string' ? JSON.parse(s.flags) : (s.flags || {}); } catch(e){ flags = {}; }
+    return { student: s.student, score: s.score, submitted_at: s.submitted_at, answers, flags };
+  });
+
+  // header includes Flags column
+  const qids = Object.keys(qmap);
+  const headerCols = ['Student','Score','Submitted At','Flags', ...qids.map(id => `${id} — ${qmap[id]}`)];
+
+  // rows
+  const rows = parsedSubs.map(s => {
+    const base = [s.student, s.score, s.submitted_at, (s.flags && s.flags.count) ? `⚠️ ${s.flags.count}` : ''];
+    const answers = qids.map(id => s.answers && s.answers[id] ? s.answers[id] : '');
+    return base.concat(answers);
+  });
+
+  // build table as before...
+  // (build table/thead/tbody like earlier code)
+  // after appending table to DOM, optionally add expanders to show details for flags
+  // we'll add a small interaction: clicking the Flags cell shows events
+
+  // ... build table (same as before)
+  const table = document.createElement('table');
+  const thead = document.createElement('thead');
+  const trh = document.createElement('tr');
+  headerCols.forEach(h => { const th = document.createElement('th'); th.textContent = h; trh.appendChild(th); });
+  thead.appendChild(trh); table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  rows.forEach((r, rowIdx) => {
+    const tr = document.createElement('tr');
+    r.forEach((cell, colIdx) => {
+      const td = document.createElement('td');
+      td.textContent = cell;
+      // if this is the Flags column and there are detailed events, add a click to show details
+      if (colIdx === 3) {
+        const parsed = parsedSubs[rowIdx].flags || {};
+        if (parsed && parsed.events && parsed.events.length) {
+          td.style.cursor = 'pointer';
+          td.title = 'Click to view flag details';
+          td.addEventListener('click', ()=> {
+            // show a simple modal-like alert for now
+            const lines = parsed.events.map(ev => `${ev.ts} — ${ev.type}`).join('\n');
+            alert(`Flags for ${parsedSubs[rowIdx].student}:\n\n${lines}`);
+          });
+        }
+      }
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+
+  tableWrap.innerHTML = '';
+  tableWrap.appendChild(table);
+  summary.textContent = `${parsedSubs.length} submission(s) loaded.`;
+}
+
+
+  function buildCSV(){
+    if (!currentQuiz) return '';
+    const qmap = {};
+    if (Array.isArray(currentQuiz.questions)) currentQuiz.questions.forEach(q => qmap[String(q.id)] = q.text);
+    const qids = Object.keys(qmap);
+    const parsedSubs = currentSubs.map(s => {
+      let answers = {};
+      try { answers = typeof s.answers === 'string' ? JSON.parse(s.answers) : s.answers || {}; } catch(e){ answers = {}; }
+      return { student: s.student, score: s.score, submitted_at: s.submitted_at, answers };
+    });
+    const header = ['Student','Score','Submitted At', ...qids.map(id => `${id} — ${qmap[id]}`)];
+    const rows = parsedSubs.map(s => ([
+      s.student, s.score, s.submitted_at, ...qids.map(id => (s.answers && s.answers[id]) ? s.answers[id] : '')
+    ]));
+    const escapeCell = (v) => {
+      if (v === null || v === undefined) return '';
+      const s = String(v);
+      if (s.includes(',') || s.includes('"') || s.includes('\n')) return `"${s.replace(/"/g,'""')}"`;
+      return s;
+    };
+    const csvLines = [ header.map(escapeCell).join(',') ].concat(rows.map(r => r.map(escapeCell).join(',')));
+    return csvLines.join('\n');
+  }
+
+  document.getElementById('copyCsvBtn').addEventListener('click', async ()=>{
+    const csv = buildCSV();
+    if (!csv) return alert('No CSV available. Load a quiz first.');
+    try { await navigator.clipboard.writeText(csv); alert('CSV copied to clipboard.'); } catch(err){ alert('Copy failed — try downloading instead.'); }
+  });
+
+  document.getElementById('downloadCsvBtn').addEventListener('click', ()=>{
+    const csv = buildCSV();
+    if (!csv) return alert('No CSV available. Load a quiz first.');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); const safeTitle = (currentQuiz && currentQuiz.title) ? currentQuiz.title.replace(/[<>:"/\\|?*\x00-\x1F]/g,'').replace(/\s+/g,'_') : 'quiz';
+    a.href = url; a.download = `${safeTitle}_results.csv`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),100);
+  });
+
+  document.getElementById('emailCsvBtn').addEventListener('click', ()=>{
+    const csv = buildCSV();
+    if (!csv) return alert('No CSV available. Load a quiz first.');
+    const subject = encodeURIComponent(`Quiz results — ${currentQuiz ? currentQuiz.title : 'Quiz'}`);
+    const body = encodeURIComponent('Attached CSV (in message body):\n\n' + csv);
+    const mailto = `mailto:?subject=${subject}&body=${body}`;
+    window.location.href = mailto;
+  });
+
+  (function tryQueryLoad(){ const qp = new URLSearchParams(location.search); if (qp.has('quiz')) { const q = qp.get('quiz'); qidInput.value = q; loadQuizAndSubs(q); } })();
+</script>
+</body>
+</html>

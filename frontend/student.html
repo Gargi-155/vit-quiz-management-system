@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Student — VIT Quiz</title>
+  <link rel="stylesheet" href="static/css/styles.css">
+  <style>
+    .grid{display:grid;grid-template-columns:1fr 320px;gap:20px}
+    .qu-list{display:flex;flex-direction:column;gap:12px}
+    .quiz-item{display:flex;justify-content:space-between;align-items:center;padding:12px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);border:1px solid rgba(255,255,255,0.02)}
+    .qi-left{flex:1}
+    .qi-title{font-weight:700;color:#fff}
+    .qi-meta{font-size:13px;color:var(--muted);margin-top:6px}
+    .small-btn{padding:8px 10px;border-radius:10px;border:none;background:linear-gradient(90deg,#7c3aed,#6366f1);color:white;font-weight:700;cursor:pointer}
+    .ghost{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header style="display:flex;gap:12px;align-items:center;margin-bottom:18px">
+      <div class="brand">VQ</div>
+      <div>
+        <h1>VIT Quiz — Student</h1>
+        <p class="muted">Available quizzes — take active quizzes assigned by your teacher.</p>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <div>
+            <strong style="font-size:15px">Active Quizzes</strong>
+            <div class="muted" style="font-size:13px">Only active quizzes appear here</div>
+          </div>
+          <div>
+            <button id="refreshBtn" class="btn ghost" style="margin-right:8px">Refresh</button>
+            <button id="logoutBtn" class="btn ghost">Logout</button>
+          </div>
+        </div>
+
+        <div id="list" class="qu-list" aria-live="polite">
+          <div class="empty">Loading quizzes...</div>
+        </div>
+      </div>
+
+      <div class="card right">
+        <div>
+          <h3 style="margin:0">Quick Help</h3>
+          <p class="muted" style="margin-top:6px;font-size:13px">• Click <strong>Take</strong> to enter a quiz. Answers save when you submit. <br>• You must be logged in (teacher creates & activates quizzes).</p>
+        </div>
+
+        <div style="margin-top:12px">
+          <h4 style="margin:0">Last action</h4>
+          <div id="status" class="muted" style="margin-top:6px">—</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+async function loadQuizzes(){
+  const listEl = document.getElementById('list'); listEl.innerHTML = '<div class="empty">Loading quizzes...</div>';
+  try {
+    const res = await fetch('/api/quizzes', { credentials:'include' });
+    if (!res.ok) throw new Error('fetch failed');
+    const quizzes = await res.json();
+    const active = quizzes.filter(q => q.is_active);
+    if (active.length === 0){ listEl.innerHTML = '<div class="empty">No active quizzes at the moment.</div>'; document.getElementById('status').textContent='No active quizzes'; return; }
+    listEl.innerHTML = '';
+    active.forEach(q=>{
+      const item = document.createElement('div'); item.className='quiz-item';
+      const left = document.createElement('div'); left.className='qi-left';
+      const t = document.createElement('div'); t.className='qi-title'; t.textContent = q.title;
+      const m = document.createElement('div'); m.className='qi-meta'; m.textContent = `By ${q.teacher} • ID: ${q.id}`;
+      left.appendChild(t); left.appendChild(m);
+      const btn = document.createElement('button'); btn.className='small-btn'; btn.textContent='Take';
+      btn.onclick = ()=> window.location = `/quiz_take.html?quiz=${q.id}`;
+      item.appendChild(left); item.appendChild(btn);
+      listEl.appendChild(item);
+    });
+    document.getElementById('status').textContent = `${active.length} active quiz(es)`;
+  } catch(e){
+    listEl.innerHTML = '<div class="empty">Cannot load quizzes — check server.</div>';
+    document.getElementById('status').textContent = 'Error loading quizzes';
+  }
+}
+
+document.getElementById('refreshBtn').addEventListener('click', loadQuizzes);
+document.getElementById('logoutBtn').addEventListener('click', async ()=>{
+  await fetch('/api/logout',{method:'POST',credentials:'include'}).catch(()=>{});
+  localStorage.removeItem('user_name'); localStorage.removeItem('user_role'); localStorage.removeItem('user_id');
+  window.location = '/';
+});
+
+loadQuizzes();
+</script>
+</body>
+</html>

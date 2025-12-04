@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Take Quiz — VIT Quiz</title>
+  <link rel="stylesheet" href="static/css/styles.css">
+  <style>
+    .question{padding:12px;margin-bottom:12px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent)}
+    .q-text{font-weight:700;margin-bottom:8px}
+    .opt{display:block;padding:8px;border-radius:8px;margin:6px 0;border:1px solid rgba(255,255,255,0.03);cursor:pointer}
+    .controls{display:flex;gap:10px;align-items:center;margin-top:12px}
+    .btn{border:none;padding:10px 14px;border-radius:10px;cursor:pointer;color:white;background:linear-gradient(90deg,#7c3aed,#6366f1);font-weight:700}
+    .ghost{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header style="display:flex;gap:12px;align-items:center;margin-bottom:16px">
+      <div class="brand">VQ</div>
+      <div>
+        <h1 id="quizTitle">Loading quiz…</h1>
+        <p id="quizMeta" class="muted" style="margin:0;font-size:13px"></p>
+      </div>
+    </header>
+
+    <div id="main" class="card">
+      <div id="questionsArea">Loading questions…</div>
+
+      <div class="controls">
+        <button id="submitBtn" class="btn">Submit Quiz</button>
+        <button id="cancelBtn" class="btn ghost">Cancel</button>
+        <div style="flex:1"></div>
+        <div id="status" class="muted">Not submitted</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const params = new URLSearchParams(window.location.search);
+const quizId = params.get('quiz');
+const titleEl = document.getElementById('quizTitle');
+const metaEl = document.getElementById('quizMeta');
+const questionsArea = document.getElementById('questionsArea');
+const statusEl = document.getElementById('status');
+
+if (!quizId) {
+  questionsArea.innerHTML = '<div class="empty">Quiz ID missing.</div>';
+} else {
+  initVisibilityTracking();
+  loadQuiz(quizId);
+}
+
+/* ----------------------
+   Visibility / Focus tracking
+   ---------------------- */
+let flagEvents = [];   // array of {type:'visibility'|'blur'|'focus', ts: ISO}
+let switchCount = 0;
+
+function nowISO() {
+  return new Date().toISOString();
+}
+
+function recordFlag(type) {
+  switchCount += (type === 'visibility_hidden' || type === 'blur') ? 1 : 0;
+  flagEvents.push({ type, ts: nowISO() });
+  // optional: update status so student knows they were flagged locally (avoid cheating)
+  statusEl.textContent = `Flags: ${switchCount}`;
+}
+
+function initVisibilityTracking() {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) recordFlag('visibility_hidden');
+    else recordFlag('visibility_visible');
+  });
+  window.addEventListener('blur', () => recordFlag('blur'));
+  window.addEventListener('focus', () => recordFlag('focus'));
+  // also track beforeunload / pagehide (navigations)
+  window.addEventListener('pagehide', (e) => recordFlag('pagehide'));
+  window.addEventListener('beforeunload', (e) => recordFlag('beforeunload'));
+}
+
+/* ----------------------
+   Quiz load & render
+   ---------------------- */
+async function loadQuiz(id){
+  questionsArea.innerHTML = '<div class="empty">Loading questions…</div>';
+  try {
+    const res = await fetch(`/api/quizzes/${id}`, { credentials:'include' });
+    if (!res.ok) throw new Error('Not found');
+    const data = await res.json();
+    renderQuiz(data);
+  } catch(e){
+    questionsArea.innerHTML = '<div class="empty">Unable to load quiz. Maybe it is not active or you are not authorized.</div>';
+  }
+}
+
+function renderQuiz(data){
+  titleEl.textContent = data.title || 'Quiz';
+  metaEl.textContent = data.is_active ? 'Status: Active' : 'Status: Inactive';
+  questionsArea.innerHTML = '';
+  data.questions.forEach((q, idx) => {
+    const qDiv = document.createElement('div'); qDiv.className = 'question';
+    const qText = document.createElement('div'); qText.className = 'q-text'; qText.textContent = `Q${idx+1}. ${q.text}`;
+    qDiv.appendChild(qText);
+    q.options.forEach((opt) => {
+      const lab = document.createElement('label'); lab.className = 'opt';
+      const input = document.createElement('input'); input.type = 'radio'; input.name = `q${q.id}`; input.value = opt;
+      lab.appendChild(input); lab.appendChild(document.createTextNode(opt));
+      qDiv.appendChild(lab);
+    });
+    questionsArea.appendChild(qDiv);
+  });
+}
+
+/* ----------------------
+   Submit with flags
+   ---------------------- */
+document.getElementById('cancelBtn').addEventListener('click', ()=> window.location = '/student.html');
+
+document.getElementById('submitBtn').addEventListener('click', async ()=>{
+  const answers = {};
+  const qDivs = questionsArea.querySelectorAll('.question');
+  qDivs.forEach(div => {
+    const radios = div.querySelectorAll('input[type="radio"]');
+    if (radios.length === 0) return;
+    const name = radios[0].name;
+    const sel = Array.from(radios).find(r=>r.checked);
+    if (sel) answers[name.substring(1)] = sel.value;
+  });
+
+  // build flags object to send to server
+  const flagsPayload = {
+    count: switchCount,
+    events: flagEvents.slice() // shallow copy
+  };
+
+  try {
+    const res = await fetch(`/api/quizzes/${quizId}/submit`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      credentials:'include',
+      body: JSON.stringify({ answers, flags: flagsPayload })
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(()=>({error:'unknown'}));
+      alert('Submission failed: ' + (err.error || JSON.stringify(err))); return;
+    }
+    const data = await res.json();
+    alert('Submitted — Score: ' + data.score);
+    statusEl.textContent = `Submitted — Score: ${data.score} — Flags sent: ${flagsPayload.count}`;
+    setTimeout(()=> window.location = '/student.html', 600);
+  } catch(e){
+    alert('Network error: ' + e.message);
+  }
+});
+</script>
+
+</body>
+</html>

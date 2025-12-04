@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Teacher Dashboard — VIT Quiz</title>
+  <link rel="stylesheet" href="static/css/styles.css">
+  <style>
+    .container { display:grid; grid-template-columns:1fr 360px; gap:20px; align-items:start; max-width:1100px; margin:0 auto; }
+    .controls-row{ display:flex; gap:12px; margin-top:10px; flex-wrap:wrap; }
+    .questions-list{ display:flex; flex-direction:column; gap:12px; margin-top:12px; }
+    .q-meta{ width:120px; text-align:right; font-size:13px; color:var(--muted); }
+    .label-chip{ width:34px; height:34px; border-radius:8px; display:flex; align-items:center; justify-content:center; background:rgba(255,255,255,0.03); font-weight:700; color:#fff; }
+    .q-actions{ display:flex; gap:8px; margin-top:10px; }
+    pre.preview{ margin-top:12px; background: linear-gradient(180deg,#071028,#04101a); padding:12px; border-radius:10px; color:#cfe6ff; font-size:13px; overflow:auto; border:1px solid rgba(255,255,255,0.03); }
+    #myQuizzesPanel { margin-bottom:12px; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header style="display:flex;gap:14px;align-items:center;margin-bottom:12px;">
+      <div class="brand">VQ</div>
+      <div>
+        <h1>VIT Quiz — Teacher Dashboard</h1>
+        <p class="muted">Create, preview & publish quizzes (no JSON required). Glass UI — modern & friendly.</p>
+      </div>
+    </header>
+
+    <div class="container">
+      <!-- LEFT: builder -->
+      <div class="card left">
+        <label>Quiz Title</label>
+        <input id="quizTitle" type="text" placeholder="e.g. Week 5 — Data Structures" />
+
+        <div class="controls-row">
+          <button class="btn" id="addQuestionBtn">+ Add Question</button>
+          <button class="btn ghost" id="previewBtn">Preview JSON</button>
+          <button class="btn ghost" id="clearBtn">Clear All</button>
+          <button class="btn ghost" id="refreshMyQuizzes">Refresh My Quizzes</button>
+        </div>
+
+        <div class="questions-list" id="questionsList" aria-live="polite"></div>
+
+        <div style="display:flex; gap:10px; margin-top:12px; align-items:center;">
+          <button class="btn" id="createQuizBtn">Publish Quiz</button>
+          <button class="btn ghost" id="saveLocalBtn">Save Locally</button>
+          <div style="flex:1"></div>
+          <div class="mini">Logged as <strong id="teacherName">Teacher</strong></div>
+        </div>
+
+        <pre class="preview" id="jsonPreview" style="display:none;"></pre>
+        <footer style="margin-top:12px" class="muted">Compatible with backend API — POST /api/quizzes</footer>
+      </div>
+
+      <!-- RIGHT: summary / my quizzes -->
+      <div class="card right">
+        <div id="myQuizzesPanel"></div>
+
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div>
+            <h3 style="margin:0;color:#fff">Quick Tips</h3>
+            <p class="muted">• Add up to 4 options per question. Choose the correct option from the dropdown. Student answers are compared to option text.<br>• Click <strong>Publish Quiz</strong> to send it to the server (you must be logged in).</p>
+          </div>
+
+          <div>
+            <h4 style="margin:0;color:#fff">Status</h4>
+            <div id="statusArea" class="muted">No questions yet</div>
+          </div>
+
+          <div>
+            <h4 style="margin:0;color:#fff">Local Save</h4>
+            <div class="muted">Save drafts locally to your browser and reload them later.</div>
+          </div>
+
+          <div>
+            <h4 style="margin:0;color:#fff">Compatibility</h4>
+            <div class="muted">Sends exactly: <code>{ title, questions: [{text, options:[], correct}] }</code></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* ---------- Teacher Dashboard JS (full) ---------- */
+const MAX_OPTIONS = 4;
+let QUESTIONS = [];
+let nextQId = 1;
+
+function $(id){ return document.getElementById(id); }
+function createEl(tag, attrs={}, children=[]){
+  const el = document.createElement(tag);
+  for (let k in attrs){
+    if (k==='class') el.className = attrs[k];
+    else if (k==='text') el.textContent = attrs[k];
+    else el.setAttribute(k, attrs[k]);
+  }
+  children.forEach(c => el.appendChild(c));
+  return el;
+}
+
+// render questions
+function renderQuestions(){
+  const container = $('questionsList'); container.innerHTML = '';
+  if (QUESTIONS.length === 0) { $('statusArea').textContent = 'No questions yet'; }
+  else { $('statusArea').textContent = `${QUESTIONS.length} question(s) ready`; }
+
+  QUESTIONS.forEach((q, idx) => {
+    const qcard = createEl('div',{class:'qcard'});
+    const left = createEl('div',{class:'q-left'});
+    const meta = createEl('div',{class:'q-meta'});
+
+    const lblQ = createEl('label',{text:'Question'});
+    const inputQ = createEl('input',{type:'text', value:q.text});
+    inputQ.oninput = (ev) => { q.text = ev.target.value; updatePreview(); };
+
+    left.appendChild(lblQ); left.appendChild(inputQ);
+
+    // create select first so option inputs can update it
+    const lblCorrect = createEl('label',{text:'Correct answer'});
+    const selectCorrect = createEl('select',{});
+    populateCorrectOptions(q, selectCorrect);
+    selectCorrect.onchange = (ev)=> { q.correctIndex = parseInt(ev.target.value); updatePreview(); };
+
+    for (let i=0;i<MAX_OPTIONS;i++){
+      const optRow = createEl('div',{class:'opt-row'});
+      const labelChip = createEl('div',{class:'label-chip', text: String.fromCharCode(65+i) });
+      const optInput = createEl('input',{type:'text', class:'small-input', placeholder: i<2 ? 'Required' : 'Optional', value: q.options[i] || ''});
+
+      // update q.options and select on input
+      optInput.oninput = (ev)=> {
+        q.options[i] = ev.target.value;
+        populateCorrectOptions(q, selectCorrect);
+        updatePreview();
+      };
+
+      optRow.appendChild(labelChip); optRow.appendChild(optInput);
+      left.appendChild(optRow);
+    }
+
+    left.appendChild(lblCorrect); left.appendChild(selectCorrect);
+
+    const actions = createEl('div',{class:'q-actions'});
+    const btnDelete = createEl('button',{class:'btn ghost', text:'Delete'}); btnDelete.onclick = ()=>{ QUESTIONS = QUESTIONS.filter(item => item.id !== q.id); renderQuestions(); updatePreview(); };
+    const btnMoveUp = createEl('button',{class:'btn ghost', text:'↑'}); btnMoveUp.onclick = ()=>{ if (idx>0){ [QUESTIONS[idx-1], QUESTIONS[idx]] = [QUESTIONS[idx], QUESTIONS[idx-1]]; renderQuestions(); } };
+    const btnMoveDown = createEl('button',{class:'btn ghost', text:'↓'}); btnMoveDown.onclick = ()=>{ if (idx<QUESTIONS.length-1){ [QUESTIONS[idx+1], QUESTIONS[idx]] = [QUESTIONS[idx], QUESTIONS[idx+1]]; renderQuestions(); } };
+
+    actions.appendChild(btnMoveUp); actions.appendChild(btnMoveDown); actions.appendChild(btnDelete);
+    left.appendChild(actions);
+
+    qcard.appendChild(left);
+    meta.innerHTML = `<div style="font-weight:700;color:#fff">Q ${idx+1}</div><div class="muted mini">ID: ${q.id}</div>`;
+    qcard.appendChild(meta);
+    container.appendChild(qcard);
+  });
+}
+
+function populateCorrectOptions(q, selectEl){
+  selectEl.innerHTML = '';
+  const emptyOpt = createEl('option',{value:'-1', text:'-- select --'});
+  selectEl.appendChild(emptyOpt);
+  for (let i=0;i<MAX_OPTIONS;i++){
+    const label = String.fromCharCode(65+i);
+    const text = (q.options && q.options[i]) ? q.options[i] : '(empty)';
+    const opt = createEl('option',{value:String(i), text: `${label} — ${text}`});
+    selectEl.appendChild(opt);
+  }
+  if (typeof q.correctIndex === 'number' && q.correctIndex >= 0 && q.correctIndex < MAX_OPTIONS) {
+    selectEl.value = String(q.correctIndex);
+  } else selectEl.value = '-1';
+}
+
+$('addQuestionBtn').addEventListener('click', ()=>{
+  const newQ = { id: nextQId++, text: '', options: ['', ''], correctIndex: 0 };
+  QUESTIONS.push(newQ); renderQuestions(); updatePreview();
+  setTimeout(()=> {
+    const list = document.querySelectorAll('.qcard input[type="text"]');
+    if (list.length) list[list.length - (MAX_OPTIONS+1)].focus();
+  }, 40);
+});
+
+$('clearBtn').addEventListener('click', ()=>{ if (!confirm('Clear all questions?')) return; QUESTIONS = []; nextQId = 1; renderQuestions(); updatePreview(); });
+$('previewBtn').addEventListener('click', ()=>{ const p = $('jsonPreview'); p.style.display = p.style.display==='none' ? 'block' : 'none'; updatePreview(); if (p.style.display==='block') p.scrollIntoView({behavior:'smooth'}); });
+$('saveLocalBtn').addEventListener('click', ()=>{ const data = { title: $('quizTitle').value, questions: QUESTIONS }; localStorage.setItem('VIT_QUIZ_DRAFT', JSON.stringify(data)); alert('Saved locally.'); });
+
+(function loadDraft(){
+  try {
+    const saved = localStorage.getItem('VIT_QUIZ_DRAFT');
+    if (saved){
+      const d = JSON.parse(saved);
+      if (confirm('Load saved draft?')) {
+        $('quizTitle').value = d.title || '';
+        QUESTIONS = d.questions || []; nextQId = QUESTIONS.reduce((m,q)=> Math.max(m,q.id), 0) + 1;
+        renderQuestions(); updatePreview();
+      }
+    }
+  } catch(e){}
+})();
+
+function buildPayload(){
+  const title = $('quizTitle').value.trim();
+  const payloadQuestions = QUESTIONS.map(q => {
+    const opts = (q.options || []).map(s => s ? String(s).trim() : '').filter(s => s !== '');
+    const correctText = (q.correctIndex != null && opts[q.correctIndex]) ? opts[q.correctIndex] : (opts[0] || '');
+    return { text: (q.text || '').trim(), options: opts, correct: correctText };
+  }).filter(q => q.text && q.options.length >= 2);
+  return { title, questions: payloadQuestions };
+}
+
+function updatePreview(){ const p=$('jsonPreview'); const payload=buildPayload(); p.textContent = JSON.stringify(payload, null, 2);
+  if (!payload.title) $('statusArea').textContent = 'Please add a quiz title';
+  else if (payload.questions.length === 0) $('statusArea').textContent = 'Add at least 1 valid question (2+ options)';
+  else $('statusArea').textContent = `${payload.questions.length} question(s) ready — title: "${payload.title}"`;
+}
+
+$('createQuizBtn').addEventListener('click', async ()=>{
+  const payload = buildPayload();
+  if (!payload.title){ alert('Please enter a quiz title.'); return; }
+  if (payload.questions.length === 0){ alert('Add at least one question with 2 options.'); return; }
+  try {
+    const res = await fetch('/api/quizzes', { method:'POST', headers:{'Content-Type':'application/json'}, credentials:'include', body: JSON.stringify(payload) });
+    if (res.ok) { alert('Quiz created successfully.'); QUESTIONS=[]; nextQId=1; $('quizTitle').value=''; renderQuestions(); updatePreview(); loadMyQuizzes(); }
+    else { const err = await res.json().catch(()=>({error:'unknown'})); alert('Error creating quiz: ' + (err.error || JSON.stringify(err))); }
+  } catch (e){ alert('Network error: ' + e.message); }
+});
+
+/* ---------- My quizzes (fetches /api/my_quizzes) ---------- */
+function createMyQuizzesPanelUI(){
+  const panel = $('myQuizzesPanel');
+  panel.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+    <strong style="color:#fff">My Quizzes</strong>
+    <button id="refreshMyQBtn" class="btn ghost" style="margin-left:8px">Reload</button>
+  </div>
+  <div id="myQuizzesList"></div>`;
+  document.getElementById('refreshMyQBtn').addEventListener('click', loadMyQuizzes);
+}
+
+async function loadMyQuizzes(){
+  const listEl = document.getElementById('myQuizzesList');
+  listEl.innerHTML = '<div class="muted small">Loading...</div>';
+  try {
+    const res = await fetch('/api/my_quizzes', { credentials:'include' });
+    if (!res.ok) {
+      const txt = await res.text().catch(()=>res.status);
+      listEl.innerHTML = `<div class="muted small">Unable to load (status ${res.status}).</div>`;
+      console.error('/api/my_quizzes failed', res.status, txt); return;
+    }
+    const data = await res.json();
+    if (!Array.isArray(data) || data.length === 0) {
+      listEl.innerHTML = '<div class="muted small">You have no quizzes yet.</div>'; return;
+    }
+    listEl.innerHTML = '';
+    data.forEach(q => {
+      const item = document.createElement('div');
+      item.style.display='flex'; item.style.justifyContent='space-between'; item.style.alignItems='center';
+      item.style.padding='8px'; item.style.borderRadius='8px'; item.style.marginBottom='8px';
+      item.style.background='rgba(255,255,255,0.02)';
+      item.innerHTML = `<div style="flex:1"><strong style="color:#fff">${q.title || '(no title)'}</strong><div class="muted small">ID: ${q.id} • active: ${q.is_active}</div></div>`;
+      const actions = document.createElement('div'); actions.style.display='flex'; actions.style.gap='8px';
+      const actBtn = document.createElement('button'); actBtn.className='btn ghost'; actBtn.textContent = q.is_active ? 'Deactivate' : 'Activate';
+      actBtn.onclick = async ()=> {
+        const path = q.is_active ? `/api/quizzes/${q.id}/deactivate` : `/api/quizzes/${q.id}/activate`;
+        const r = await fetch(path, { method:'POST', credentials:'include' }); if (r.ok) { loadMyQuizzes(); } else { alert('Failed'); console.error(await r.text()); }
+      };
+      const subs = document.createElement('button'); subs.className='btn ghost'; subs.textContent='Submissions'; subs.onclick = ()=> window.location = `/teacher_results.html?quiz=${q.id}`;
+      actions.appendChild(actBtn); actions.appendChild(subs); item.appendChild(actions); listEl.appendChild(item);
+    });
+  } catch (e) {
+    listEl.innerHTML = '<div class="muted small">Network error loading quizzes.</div>';
+    console.error(e);
+  }
+}
+
+/* initial */
+(function init(){
+  const teacherName = localStorage.getItem('user_name') || 'Teacher';
+  $('teacherName').textContent = teacherName;
+  createMyQuizzesPanelUI();
+  loadMyQuizzes();
+  renderQuestions();
+  updatePreview();
+})();
+
+</script>
+</body>
+</html>
